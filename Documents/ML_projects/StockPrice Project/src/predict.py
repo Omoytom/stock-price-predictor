@@ -5,62 +5,88 @@ from tensorflow.keras.models import load_model
 from src.data_loader import load_stock_data
 from src.preprocessing import preprocess_data
 
-def plot_predictions(df, train_predict, test_predict, y_test_inv, time_step=100):
-    # Ensure index is datetime
-    if not isinstance(df.index, pd.DatetimeIndex):
-        df.index = pd.to_datetime(df.index)
+def plot_predictions(y_train, y_train_pred, y_test, y_test_pred, scaler):
+    # Inverse transform
+    y_train = scaler.inverse_transform(y_train.reshape(-1, 1))
+    y_train_pred = scaler.inverse_transform(y_train_pred)
+    y_test = scaler.inverse_transform(y_test.reshape(-1, 1))
+    y_test_pred = scaler.inverse_transform(y_test_pred)
 
-    # Create empty arrays for plotting
-    train_plot = np.empty_like(df['Close'])
-    train_plot[:] = np.nan
-    train_plot[time_step:len(train_predict)+time_step] = train_predict.flatten()
-
-    test_plot = np.empty_like(df['Close'])
-    test_plot[:] = np.nan
-    test_plot[len(train_predict)+(time_step*2):len(df)] = test_predict.flatten()
-
-    # Plot
-    plt.figure(figsize=(12,6))
-    plt.plot(df.index, df['Close'], label="Actual Price")
-    plt.plot(df.index, train_plot, label="Train Prediction")
-    plt.plot(df.index, test_plot, label="Test Prediction")
+    # Plot with simple indices instead of dates
+    plt.figure(figsize=(10, 6))
+    plt.plot(y_train, label="Train Actual")
+    plt.plot(y_train_pred, label="Train Predicted")
+    plt.plot(range(len(y_train), len(y_train) + len(y_test)), y_test, label="Test Actual")
+    plt.plot(range(len(y_train), len(y_train) + len(y_test)), y_test_pred, label="Test Predicted")
     plt.legend()
     plt.show()
 
 
 
+
+# def forecast_future(df, model, scaler, time_step=100, future_days=30):
+#     # Make sure index is datetime
+#     df.index = pd.to_datetime(df.index)
+#
+#     # Start from the last known sequence
+#     input_seq = df['Close'].values[-time_step:]
+#     input_seq = scaler.transform(input_seq.reshape(-1, 1)).reshape(1, time_step, 1)
+#
+#     forecast = []
+#
+#     for _ in range(future_days):
+#         pred = model.predict(input_seq, verbose=0)
+#         forecast.append(pred[0, 0])  # store scalar
+#
+#         # reshape pred to (1, 1, 1) before appending
+#         input_seq = np.append(input_seq[:, 1:, :], pred.reshape(1, 1, 1), axis=1)
+#
+#     # Inverse transform predictions
+#     forecast = scaler.inverse_transform(np.array(forecast).reshape(-1, 1)).flatten()
+#
+#     # Generate proper future dates
+#     last_date = df.index[-1]
+#     future_dates = pd.date_range(start=last_date + pd.Timedelta(days=1),
+#                                  periods=future_days, freq="B")  # Business days
+#
+#     # Return as DataFrame
+#     forecast_df = pd.DataFrame({
+#         "Date": future_dates,
+#         "Predicted_Close": forecast
+#     })
+#
+#     return forecast_df
+
 def forecast_future(df, model, scaler, time_step=100, future_days=30):
-    # Make sure index is datetime
-    df.index = pd.to_datetime(df.index)
+    # Last sequence from dataset
+    last_sequence = df['Close'].values[-time_step:]
+    input_seq = scaler.transform(last_sequence.reshape(-1, 1)).reshape(1, time_step, 1)
 
-    # Start from the last known sequence
-    input_seq = df['Close'].values[-time_step:]
-    input_seq = scaler.transform(input_seq.reshape(-1, 1)).reshape(1, time_step, 1)
-
-    forecast = []
-
+    preds = []
     for _ in range(future_days):
-        pred = model.predict(input_seq, verbose=0)
-        forecast.append(pred[0, 0])
-        # Update input sequence with prediction
-        input_seq = np.append(input_seq[:, 1:, :], [[pred]], axis=1)
+        pred = model.predict(input_seq, verbose=0)  # shape (1,1)
+        preds.append(pred[0, 0])  # store scalar
+
+        # reshape prediction to match (1,1,1)
+        pred_reshaped = pred.reshape(1, 1, 1)
+
+        # append correctly
+        input_seq = np.append(input_seq[:, 1:, :], pred_reshaped, axis=1)
 
     # Inverse transform predictions
-    forecast = scaler.inverse_transform(np.array(forecast).reshape(-1, 1)).flatten()
+    preds = scaler.inverse_transform(np.array(preds).reshape(-1, 1))
 
-    # Generate proper future dates
-    last_date = df.index[-1]
+    # Ensure index is datetime
+    if not isinstance(df.index, pd.DatetimeIndex):
+        df.index = pd.to_datetime(df.index, errors="coerce")
+
+    # 🔑 Generate future dates based on last date in dataset
+    last_date = df.index[-1]  # assumes Date is index
     future_dates = pd.date_range(start=last_date + pd.Timedelta(days=1),
-                                 periods=future_days, freq="B")  # Business days
+                                 periods=future_days, freq="B")  # B = business days
 
-    # Return as DataFrame
-    forecast_df = pd.DataFrame({
-        "Date": future_dates,
-        "Predicted_Close": forecast
-    })
-
+    forecast_df = pd.DataFrame({"Date": future_dates, "Predicted_Close": preds.flatten()})
     return forecast_df
-
 
 
 def main(file_path,future_days=30):
